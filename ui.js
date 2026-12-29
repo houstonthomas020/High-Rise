@@ -11,6 +11,23 @@
   // Whose goods are on show: the only person at the table, or the person acting.
   const viewer = () => role ? seat : people() === 1 ? s.players.findIndex(p => !p.bot) : me() ? s.who : -1;
 
+  // The turn timer. Whoever must act has IDLE to do something, and any click, tap or key starts it again. Only the page running the game skips anyone.
+  const IDLE = 90000; let due = 0, answering = false, pinged = 0, last = 0;
+  const ticking = () => s && s.phase !== 'over' && !question && (answering || !s.players[s.who].bot);
+  function touch() { due = Date.now() + IDLE; tell(() => ({ clock: IDLE })); tick(); }
+  function tick() {
+    const now = Date.now(); if (!role && $('menu').open) due += now - last; last = now; if (!s) return; // on one computer the menu is a pause
+    const left = Math.max(0, due - now), sec = Math.ceil(left / 1000), on = ticking();
+    $('clock').hidden = !on; $('clock').textContent = `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`; $('clock').classList.toggle('low', sec <= 15);
+    if (!on || left || role === 'guest') return;
+    if (answering) $('askBtns').lastChild.click(); else if (!deciding) move({ t: 'skip' }); // no answer to a trade means no
+  }
+  setInterval(tick, 500);
+  for (const type of ['pointerdown', 'keydown']) addEventListener(type, () => {
+    if (!s || !(me() || answering) || Date.now() - pinged < 1000) return; pinged = Date.now();
+    if (role === 'guest') { due = pinged + IDLE; Net.send('host', { busy: 1 }); } else touch();
+  }, true);
+
   function ask(text, options) {
     return new Promise(done => {
       $('askText').textContent = text;
@@ -27,7 +44,7 @@
     const n = s.players[s.who].name;
     if (s.phase === 'discard' && me()) return `${n}: a 7 was rolled and you hold ${total(s.players[s.who].hand)} goods. Choose ${mustDrop(s)} to discard${total(picks) ? `, ${mustDrop(s) - total(picks)} to go` : ''}.`;
     if (!mode) return '';
-    if (s.phase === 'setup') return mode.t === 'house' ? `${n}: place your ${s.queue.length > s.n ? 'first' : 'second'} house on a corner.` : `${n}: add a road beside it.`;
+    if (s.phase === 'setup') return mode.t === 'house' ? `${n}: place your ${s.queue.filter(q => q === s.who).length > 1 ? 'first' : 'second'} house on a corner.` : `${n}: add a road beside it.`;
     return { road: `Choose a glowing edge for the road.${s.free ? ` ${s.free} free.` : ''}`, house: 'Choose a corner for the house.', sky: 'Choose a house to turn into a skyscraper.', floor: 'Choose a skyscraper to make taller.', reap: `${n}: you rolled a 7. Send the Reaper to a hexagon.`, swap: mode.first === undefined ? 'Choose the first hexagon.' : 'Choose the hexagon to trade numbers with.' }[mode.t];
   }
   // Goods fly from the hexagon that paid to whoever earned them. Until they land, `air` holds them back from the counts.
@@ -66,7 +83,8 @@
   // What a build costs, as small goods. Any you are short of are marked.
   const price = c => `<span class="price">${RES.filter(r => c[r]).map(r => `<span${s.players[s.who].hand[r] < c[r] ? ' class="short"' : ''}><i class="${r}">${ART[r]}</i>${c[r]}</span>`).join('')}</span>`;
   function draw() {
-    stock(); const left = WILD - s.count % WILD;
+    stock(); $('mover').textContent = s.phase === 'over' ? `${s.players[s.winner].name} wins` : role && me() ? `Your move, ${s.players[s.who].name}` : `${s.players[s.who].name}'s move`; $('turn').style.setProperty('--c', COLORS[s.players[s.phase === 'over' ? s.winner : s.who].color]); tick();
+    const left = WILD - s.count % WILD;
     $('logTop').textContent = `First to ${s.goal} points`; $('logBody').innerHTML = `${s.mode === 'wild' && s.phase !== 'setup' ? `City shuffles in ${left} turn${left > 1 ? 's' : ''}` : ''}${log.slice(-3).reverse().map(x => `<p>${x}</p>`).join('')}`;
     $('say').textContent = prompt() || (s.mode === 'wild' && innerWidth < 900 && s.phase === 'roll' ? `Shuffle in ${left}. ` : '') + (log[log.length - 1] || '') + (role && s.phase !== 'over' && !me() && !s.players[s.who].bot ? ` Waiting for ${s.players[s.who].name}.` : '');
     const acts = [], add = (label, sub, fn, o = {}) => acts.push({ label, sub, fn, ...o });
@@ -114,6 +132,7 @@
     save(); tell(i => ({ view: viewFor(i), fx: { ...fx, a: a.t === 'discard' ? { t: 'discard' } : a } })); show(fx); next(fx.keep); return '';
   }
   function show({ a, who, line, setup, mural, gain }) {
+    if (a.t === 'skip' && (!role || who === seat)) { for (const id of ['ask', 'trade', 'market', 'got']) if ($(id).open) $(id).close(); $('hand').style.visibility = ''; }
     touchdown(); if (!(a.t === 'end' && line.endsWith('is done.'))) log.push(line); const actor = s.players[who];
     if (a.t === 'card') { const what = line.split(': ').slice(1).join(': '); showCard(a.k, actor, what[0].toUpperCase() + what.slice(1)); }
     else if (mural && (role ? who !== seat : actor.bot)) showCard('mural', actor, '1 point scored'); // people see their own Mural when they buy it
@@ -124,11 +143,11 @@
     } else if (a.t === 'reap') { Sound.play('reaper', .95 * slow); deliver(gain, [[a.at, who]], 1250); }
     else if (setup && s.phase !== 'setup') deliver(gain, s.second.flatMap(([p, v]) => s.verts[v].t.map(t => [t, p])), 500);
     const noise = { road: 'road', house: 'house', sky: 'rise', floor: 'rise', card: 'card', buy: 'buy', bank: 'trade', night: 'trade', swap: 'trade', discard: 'drop' }[a.t]; if (noise) Sound.play(noise);
-    if (a.t === 'end' && s.mode === 'wild' && s.phase === 'roll' && s.count % WILD === 0) Sound.play('shuffle');
+    if ((a.t === 'end' || a.t === 'skip') && s.mode === 'wild' && s.phase === 'roll' && s.count && s.count % WILD === 0) Sound.play('shuffle');
     if (s.phase === 'over') { Sound.play('win', .7 * slow); board.cheer(s.winner); }
   }
   function next(keep) {
-    clearTimeout(timer); picks = none(); board.sync(s);
+    clearTimeout(timer); picks = none(); due = Date.now() + IDLE; board.sync(s);
     const auto = !me() ? null : s.phase === 'setup' ? { t: s.step } : s.phase === 'reap' ? { t: 'reap' } : keep && !blocked(s, keep.t) ? keep : null;
     setMode(auto);
     if (s.phase === 'over') { const game = s; setTimeout(() => { if (s !== game || $('start').open) return; ask(`${s.players[s.winner].name} wins with ${score(s, s.winner)} points after ${Math.floor(s.count / s.n) + 1} rounds`, [...(role === 'guest' ? [] : [['Play again', 1]]), ['Look at the city', 0]]).then(x => { if (x) again(); }); }, calm ? 0 : 2600); return; }
@@ -236,7 +255,7 @@
   $('size').onchange = $('who').onchange = goals;
   function openStart() { $('resume').hidden = !load(); goals(); if (!$('start').open) { $('start').showModal(); board.view(); } }
   function begin(game) {
-    clearTimeout(timer); hideCard(); touchdown(); turnSaid = -1; s = game; s.edges.forEach(e => { if (e.bridge) e.p = -1; }); shown = -1; log = []; $('hand').style.visibility = '';
+    clearTimeout(timer); hideCard(); touchdown(); turnSaid = -1; answering = false; due = Date.now() + IDLE; s = game; s.edges.forEach(e => { if (e.bridge) e.p = -1; }); shown = -1; log = []; $('hand').style.visibility = '';
     for (const id of ['start', 'ask', 'trade', 'got', 'market', 'menu', 'lobby']) if ($(id).open) $(id).close();
     $('top').hidden = $('log').hidden = $('panel').hidden = false; board.reset(s); save(); if (role === 'host') slots.forEach((_, i) => start(i)); next(); board.view();
   }
@@ -256,7 +275,7 @@
     if (veil) v.tiles.forEach(t => { t.res = null; t.n = 0; }); return v;
   }
   const tell = make => { if (role === 'host') slots.forEach((q, i) => { if (q.up) Net.send(q.id, make(i)); }); };
-  const start = i => { if (slots[i].up) Net.send(slots[i].id, { view: viewFor(i), seat: i, start: 1 }); };
+  const start = i => { if (slots[i].up) Net.send(slots[i].id, { view: viewFor(i), seat: i, start: 1, clock: due - Date.now() }); };
   const keepSlots = () => { try { sessionStorage.setItem('highrise-slots', JSON.stringify(slots.map(q => ({ ...q, up: false, timer: 0 })))); } catch { /* a reload ends the wifi game */ } };
   function notice(text) { $('linkSay').textContent = text; $('linkSay').hidden = !text; }
   function leave() { if (knocking) knocking.end(-1); slots.forEach(q => clearTimeout(q.timer)); if (role) Net.close(); if (waiting) clearTimeout(waiting.timer); role = ''; seat = -1; slots = []; waiting = null; deciding = false; notice(''); if ($('lobby').open) $('lobby').close(); }
@@ -264,10 +283,10 @@
   // Asks a player to agree to a trade, on whichever device they are using. No answer in 30 seconds means no.
   let question = null, asked = 0;
   function consent(i, text) {
-    if (!role || i === seat) return ask(text, [['Accept', 1], ['Decline', 0]]);
+    if (!role || i === seat) { answering = true; touch(); return ask(text, [['Accept', 1], ['Decline', 0]]).then(yes => { answering = false; touch(); return yes; }); }
     if (!slots[i].up) return Promise.resolve(false);
     if (question) question.end(false); deciding = true; const id = ++asked; $('say').textContent = `Waiting for ${s.players[i].name} to answer.`;
-    return new Promise(done => { question = { id, i, end(yes) { clearTimeout(timer); question = null; deciding = false; Net.send(slots[i].id, { askEnd: id }); done(yes); } }; const timer = setTimeout(() => question && question.id === id && question.end(false), 30000); Net.send(slots[i].id, { ask: text, id }); });
+    return new Promise(done => { question = { id, i, end(yes) { clearTimeout(timer); question = null; deciding = false; Net.send(slots[i].id, { askEnd: id }); touch(); done(yes); } }; const timer = setTimeout(() => question && question.id === id && question.end(false), 30000); Net.send(slots[i].id, { ask: text, id }); });
   }
 
   function lobby(list, mine) {
@@ -305,7 +324,7 @@
     if (i < 0) { knock(id); return; }
     const q = slots[i]; clearTimeout(q.timer); q.id = id; q.up = true; keepSlots(); if (!s) { tellLobby(); return; }
     const p = s.players[i], was = p.bot; p.bot = p.away = false; save(); if (was && s.phase !== 'over') log.push(`${p.name} is here.`); start(i); slots.forEach((_, j) => { if (j !== i && slots[j].up) Net.send(slots[j].id, { view: viewFor(j) }); });
-    if (s.who === i) next(); else draw();
+    if (s.who === i) { next(); touch(); } else draw();
   }
   function lost(id) {
     if (knocking && knocking.id === id) knocking.end(-1);
@@ -320,8 +339,9 @@
     const i = slots.findIndex(q => q.id === m.from), d = m.data; if (i < 0 || !d) return;
     if (!s) { const q = slots[d.want]; if (q && q.kind === 'open' && !q.id) { q.id = slots[i].id; q.up = true; slots[i].id = ''; slots[i].up = false; keepSlots(); tellLobby(); } return; }
     if (d.answer && question && question.i === i && question.id === d.answer) { question.end(!!d.yes); return; }
+    if (d.busy) { if (s.who === i && !question) touch(); return; }
     if (!d.a) return; const no = text => Net.send(m.from, { no: text });
-    if (s.who !== i || s.players[i].bot) return no('It is not your turn'); if (deciding) return no('Someone is still answering a trade');
+    if (d.a.t === 'skip') return no('That move is not possible'); if (s.who !== i || s.players[i].bot) return no('It is not your turn'); if (deciding) return no('Someone is still answering a trade');
     if (d.a.t === 'swap') { // a trade with a rival needs their yes, whatever the guest's page says
       const o = s.players[d.a.with], game = s; try { act(JSON.parse(JSON.stringify(s)), d.a); } catch (e) { return no(e.message); }
       const { give, get, n } = d.a, yes = o.bot ? accepts(s, d.a.with, give, n, get) : await consent(d.a.with, `${o.name}: ${s.players[i].name} offers you ${n} ${give} for 1 ${get}`);
@@ -337,12 +357,13 @@
     if (d.full) { leave(); $('fail').textContent = 'That game is full, or the host said no.'; }
     else if (d.wait) $('fail').textContent = 'Waiting for the host to let you in...';
     else if (d.lobby) { seat = d.seat; if ($('start').open) $('start').close(); lobby(d.lobby, seat); }
-    else if (d.start) { clear(); seat = d.seat; notice(''); begin(d.view); }
+    else if (d.start) { clear(); seat = d.seat; notice(''); begin(d.view); due = Date.now() + d.clock; }
+    else if (d.clock) { due = Date.now() + d.clock; tick(); }
     else if (d.no) { clear(); const text = d.no + '.'; $('say').textContent = text; if ($('trade').open) $('reply').textContent = text; if ($('market').open) $('marketSay').textContent = text; Sound.play('no'); }
     else if (d.ask) { const id = d.id; ask(d.ask, [['Accept', 1], ['Decline', 0]]).then(yes => Net.send('host', { answer: id, yes })); $('ask').dataset.q = id; }
     else if (d.askEnd) { if ($('ask').open && +$('ask').dataset.q === d.askEnd) $('ask').close(); }
     else if (d.view && s) {
-      const mine = d.fx && d.fx.who === seat && done !== null; s = d.view; if (d.line) log.push(d.line);
+      const mine = d.fx && d.fx.who === seat && d.fx.a.t !== 'skip' && done !== null; s = d.view; if (d.line) log.push(d.line);
       if (d.fx) { if (d.fx.who === seat) clear(); show(d.fx); next(d.fx.keep); if (mine && done) done(); } else { board.sync(s); draw(); }
     }
   }
@@ -375,7 +396,7 @@
   function space() {
     const now = innerWidth + 'x' + innerHeight, narrow = innerWidth < 900; if (shape !== now) { shape = now; panelMax = 0; }
     panelMax = Math.max(panelMax, $('panel').offsetHeight, narrow && !(innerWidth >= 640 && innerHeight <= 760) ? 226 : 172);
-    return { left: $('start').open && innerWidth >= 900 ? 500 : 0, top: s ? (narrow ? $('seats').offsetHeight + 26 : 78) : 20, bottom: s ? Math.min(panelMax + 14, innerHeight * .5) : 20 };
+    return { left: $('start').open && innerWidth >= 900 ? 500 : 0, top: s ? (narrow ? $('seats').offsetHeight + (innerWidth <= 480 ? 96 : 26) : 122) : 20, bottom: s ? Math.min(panelMax + 14, innerHeight * .5) : 20 };
   }
 
   const boot = d => {

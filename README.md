@@ -59,6 +59,7 @@ The full rules are under **Read the rules** on the start screen. In short:
 - Roll two dice. Hexagons showing that number pay everyone built on their corners. Doubles pay double.
 - Spend meat, weed, crystals and bricks on roads, houses, skyscrapers and street cards.
 - Roll a 7 and you move the Reaper, which shuts down a hexagon and pays only you.
+- Go 1:30 without a click, tap or key press and your turn is skipped.
 - The first to reach the points goal wins.
 
 ## Files

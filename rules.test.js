@@ -27,6 +27,16 @@ const n = +(arguments[0] || 3), G = +(arguments[1] || 30);
   s.phase = 'build'; s.played = false; s.players[0].cards = [{ k: 'swap', at: -1 }]; s.players[0].hand.meat = s.players[1].hand.weed = 2; // what a tampered page might send
   for (const x of ['length', '__proto__', '1', [1], .5, -1, null]) { throws(() => act(s, { t: 'card', k: 'swap', a: x, b: 0 }), 'swap needs a real tile'); throws(() => act(s, { t: 'swap', with: x, give: 'meat', get: 'weed', n: 1 }), 'trade needs a real player'); }
 }
+{ // Running out of time
+  const skip = s => act(s, { t: 'skip' }), hands = s => JSON.stringify(s.players.map(p => p.hand));
+  const s = newGame({ seats: seats(n) }); act(s, botStep(s)); skip(s); ok(s.who === 1 && s.step === 'house' && !built(s, 0).length, 'an unfinished house is taken back and the next player places');
+  while (s.phase === 'setup') act(s, botStep(s)); ok(s.players.every((_, i) => built(s, i).length === 2 && s.edges.filter(e => e.p === i).length === 2) && s.second.length === n && new Set(s.second.map(x => x[0])).size === n, 'everyone still gets two houses and is paid for one');
+  const idle = newGame({ seats: seats(n) }); for (let i = 0; i < n * 4 && idle.phase === 'setup'; i++) skip(idle); ok(idle.phase === 'roll' && idle.players.every((_, i) => built(idle, i).length === 2), 'set up ends even if nobody plays');
+  let was = hands(s); skip(s); ok(s.who === 1 && s.turn === 1 && s.phase === 'roll' && s.count === 1 && !s.dice && hands(s) === was, 'no roll, straight to the next player');
+  s.phase = 'reap'; s.free = 2; was = hands(s); skip(s); ok(!s.reaper && !s.free && hands(s) === was && (n > 4 ? s.phase === 'extra' : s.phase === 'roll') && s.who === 2 % n, 'the Reaper stays put');
+  while (s.phase === 'extra') skip(s); s.phase = 'build'; const t = s.turn; skip(s); while (s.phase === 'extra') skip(s); ok(s.turn === (t + 1) % n && s.phase === 'roll', 'skipped while building');
+  s.phase = 'discard'; s.drop = [s.who]; s.players[s.who].hand = { ...none(), meat: 9, weed: 1 }; const d = s.who; skip(s); ok(total(s.players[d].hand) === 5 && s.phase === 'reap', 'a 7 still costs half');
+}
 const mid = a => a.sort((x, y) => x - y)[Math.floor(a.length / 2)], seat = Array(n).fill(0); let reaperWins = 0, all = 0;
 for (const size of SIZES) for (const mode of ['classic', 'blind', 'wild']) {
   const rounds = []; let stuck = 0;

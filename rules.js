@@ -128,10 +128,26 @@ function act(s, a) {
   const pay = c => { for (const r in c) pl.hand[r] -= c[r]; };
   need(s.phase !== 'over', 'The game is over');
   let say = '';
+  if (a.t === 'skip') { // out of time: the turn passes on and nothing is rolled, built or taken
+    const late = `${pl.name} ran out of time`;
+    if (s.phase === 'setup') { // nobody can play without starting houses, so they go last, and a second time (or with nobody left to go) the computer places for them
+      s.late = s.late || [];
+      if (s.late.includes(p) || s.queue.every(q => q === p)) { do act(s, botStep(s)); while (s.phase === 'setup' && s.step === 'road'); return `${late}, so a house and road were placed for them`; }
+      if (s.step === 'road') { s.verts[s.last].b = null; s.second = s.second.filter(x => x[1] !== s.last); s.step = 'house'; }
+      s.late.push(p); while (s.queue[0] === p) s.queue.push(s.queue.shift());
+      s.who = s.turn = s.queue[0]; return `${late} and will place later`;
+    }
+    if (s.phase === 'discard') { // still owed after a 7, or waiting would be a way to keep everything
+      const give = none(); for (let i = mustDrop(s); i;) { const r = RES[rnd(4)]; if (give[r] < pl.hand[r]) { give[r]++; i--; } }
+      act(s, { t: 'discard', give }); return `${late}, so lost ${listed(give)}`;
+    }
+    if (s.phase === 'roll') { s.phase = 'extra'; s.extra = [p]; } else if (s.phase === 'reap') s.phase = 'build';
+    s.free = 0; const line = act(s, { t: 'end' }); return line.endsWith('is done') ? late : `${late}. ${line}`;
+  }
   if (s.phase === 'setup') {
     need(a.t === s.step && targets(s, a.t).includes(a.at), a.t === 'road' ? 'Pick a road beside your new house' : 'Pick a free corner with no neighbour');
     if (a.t === 'house') {
-      s.verts[a.at].b = { p, lvl: 1 }; s.last = a.at; s.step = 'road'; if (s.queue.length <= s.n) s.second.push([p, a.at]);
+      s.verts[a.at].b = { p, lvl: 1 }; s.last = a.at; s.step = 'road'; if (s.queue.filter(q => q === p).length === 1) s.second.push([p, a.at]);
       return `${pl.name} placed a house`;
     }
     s.edges[a.at].p = p; say = `${pl.name} placed a road`;
