@@ -6,10 +6,10 @@ from urllib.parse import parse_qs, urlparse
 PORT = int(os.environ.get('PORT', 8433))
 HERE = os.path.dirname(os.path.abspath(__file__))
 # Only these files are ever served, whatever else is in the folder.
-FILES = {'/': 'index.html', **{'/' + f: f for f in ('index.html', 'rules.js', 'cards.js', 'sound.js', 'board.js', 'net.js', 'ui.js', 'three.min.js', 'OrbitControls.js')}}
-# Pages may only run this folder's scripts and talk to this server. Styles and fonts may also come from Google Fonts.
-POLICY = ("default-src 'none'; script-src 'self'; connect-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
-          "font-src https://fonts.gstatic.com; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+FILES = {'/': 'index.html', **{'/' + f: f for f in ('index.html', 'island.css', 'monster.js', 'rules.js', 'cards.js', 'sound.js', 'board.js', 'net.js', 'ui.js', 'three.min.js', 'OrbitControls.js', 'rules-city.jpg', 'rules-setup.jpg', 'rules-roll.jpg', 'rules-build.jpg', 'rules-monster.jpg', 'rules-road.jpg', 'rules-port.jpg')}}
+# Pages may only run this folder's scripts and talk to this server. Styles, fonts and graphics are local.
+POLICY = ("default-src 'none'; script-src 'self'; connect-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; "
+          "font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ'  # no I or O, which look like 1 and 0
 TRIES, OWN, IDLE = 30, 8, 1800  # per device: wrong codes a minute, open games. Seconds before a game whose host has gone is dropped
 lock, rooms, tries = threading.RLock(), {}, {}
@@ -97,7 +97,7 @@ class Handler(BaseHTTPRequestHandler):
         if not name:
             return self.reply(404, {'error': 'Not found'})
         with open(os.path.join(HERE, name), 'rb') as f:
-            self.reply(200, f.read(), 'text/html; charset=utf-8' if name.endswith('html') else 'text/javascript; charset=utf-8')
+            self.reply(200, f.read(), 'image/jpeg' if name.endswith('jpg') else 'text/html; charset=utf-8' if name.endswith('html') else 'text/css; charset=utf-8' if name.endswith('css') else 'text/javascript; charset=utf-8')
 
     def member(self, code, who, token):
         room = rooms.get(code)
@@ -123,12 +123,12 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header('Content-Type', 'text/event-stream')
             self.send_header('Cache-Control', 'no-store')
             self.end_headers()
-            self.wfile.write(b': hello\n\n')
+            self.wfile.write(b'data: {"sys": "beat"}\n\n')
             while m.stream == mine and time.time() - m.seen < 75:
                 try:
-                    line = b'data: ' + json.dumps(box.get(timeout=5)).encode() + b'\n\n'
+                    line = b'data: ' + json.dumps(box.get(timeout=3)).encode() + b'\n\n'
                 except queue.Empty:
-                    line = b': still here\n\n'
+                    line = b'data: {"sys": "beat"}\n\n'  # pages use this to notice a dead link
                 self.wfile.write(line)
                 self.wfile.flush()
         except OSError:
